@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -7,6 +8,28 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def resolve_bash():
+    candidates = []
+    if override := os.environ.get("CAVEMAN_BASH"):
+        candidates.append(Path(override))
+    if os.name == "nt":
+        candidates.extend(
+            [
+                Path(r"C:\Program Files\Git\bin\bash.exe"),
+                Path(r"C:\Program Files\Git\usr\bin\bash.exe"),
+            ]
+        )
+    if found := shutil.which("bash"):
+        candidates.append(Path(found))
+    for candidate in candidates:
+        if candidate.exists():
+            return str(candidate)
+    return "bash"
+
+
+BASH = resolve_bash()
 
 
 class HookScriptTests(unittest.TestCase):
@@ -19,6 +42,8 @@ class HookScriptTests(unittest.TestCase):
             cwd=REPO_ROOT,
             env=env,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
             check=True,
         )
@@ -32,14 +57,14 @@ class HookScriptTests(unittest.TestCase):
             (hooks_dir / "caveman-activate.js").write_text("")
             (hooks_dir / "caveman-mode-tracker.js").write_text("")
 
-            self.run_cmd(["bash", "hooks/install.sh"], home)
+            self.run_cmd([BASH, "hooks/install.sh"], home)
 
             statusline = hooks_dir / "caveman-statusline.sh"
             self.assertTrue(statusline.exists(), "upgrade should install statusline script")
 
             settings = json.loads((home / ".claude" / "settings.json").read_text())
             self.assertIn("statusLine", settings)
-            self.assertIn(str(statusline), settings["statusLine"]["command"])
+            self.assertIn(str(statusline).replace("\\", "/"), settings["statusLine"]["command"])
 
     def test_install_reconfigures_missing_statusline(self):
         with tempfile.TemporaryDirectory(prefix="caveman-hooks-statusline-") as tmp:
@@ -77,13 +102,13 @@ class HookScriptTests(unittest.TestCase):
             }
             (claude_dir / "settings.json").write_text(json.dumps(settings, indent=2) + "\n")
 
-            result = self.run_cmd(["bash", "hooks/install.sh"], home)
+            result = self.run_cmd([BASH, "hooks/install.sh"], home)
 
             self.assertNotIn("Nothing to do", result.stdout)
 
             updated = json.loads((claude_dir / "settings.json").read_text())
             self.assertIn("statusLine", updated)
-            self.assertIn(str(hooks_dir / "caveman-statusline.sh"), updated["statusLine"]["command"])
+            self.assertIn(str(hooks_dir / "caveman-statusline.sh").replace("\\", "/"), updated["statusLine"]["command"])
 
     def test_uninstall_preserves_custom_statusline(self):
         with tempfile.TemporaryDirectory(prefix="caveman-hooks-uninstall-") as tmp:
@@ -125,7 +150,7 @@ class HookScriptTests(unittest.TestCase):
             }
             (claude_dir / "settings.json").write_text(json.dumps(settings, indent=2) + "\n")
 
-            self.run_cmd(["bash", "hooks/uninstall.sh"], home)
+            self.run_cmd([BASH, "hooks/uninstall.sh"], home)
 
             updated = json.loads((claude_dir / "settings.json").read_text())
             self.assertEqual(
